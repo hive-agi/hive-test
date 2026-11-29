@@ -286,13 +286,17 @@
                     (problem [:checks]
                              (str "check id " (pr-str id) " is declared more than once")))
                   (for [[i c] (map-indexed vector checks)
-                        dep    (:check/depends-on c)
+                        :let   [deps (:check/depends-on c)]
+                        :when  (and (vector? deps) (every? keyword? deps))
+                        dep    deps
                         :when  (not (contains? ids dep))]
                     (problem [:checks i :check/depends-on]
                              (str "no such check " (pr-str dep))))
                   (for [[i c] (map-indexed vector checks)
-                        :let   [id (:check/id c)]
-                        :when  (and id (some #{id} (:check/depends-on c)))]
+                        :let   [id (:check/id c)
+                                deps (:check/depends-on c)]
+                        :when  (and id (vector? deps) (every? keyword? deps)
+                                    (some #{id} deps))]
                     (problem [:checks i :check/depends-on]
                              (str "check " (pr-str id) " depends on itself"))))]
       (vec ps))))
@@ -348,12 +352,18 @@
 
 (defn- merge-witness
   "Collapse several valid witnesses of one check into the one the report shows.
-   A failure or error wins over a success: if anything the check watched said it
-   broke, it broke. Among equals the earliest `:evidence/at` wins."
-  [evs]
+   Errors and failures take priority. Among conflicting successful observations,
+   choose the witness that violates `want`. For equal verdicts, choose the
+   earliest `:evidence/at`."
+  [want evs]
   (when (seq evs)
-    (let [rank {:error 0 :fail 1 :absent 2 :ok 3}]
-      (first (sort-by (juxt (comp rank :evidence/observed) #(or (:evidence/at %) 0)) evs)))))
+    (let [rank (fn [ev]
+                 (let [observed (:evidence/observed ev)]
+                   (case observed
+                     :error 0
+                     :fail 1
+                     (if (= observed (if (= want :absent) :absent :ok)) 3 2))))]
+      (first (sort-by (juxt rank #(or (:evidence/at %) 0)) evs)))))
 
 ;; ── judging one check ────────────────────────────────────────────────────────
 
@@ -375,7 +385,7 @@
   "Judge one check against the run's evidence. Returns a check row."
   [run-id check evidence]
   (let [{:keys [ok rejected]} (witnesses run-id check evidence)
-        w    (merge-witness ok)
+        w    (merge-witness (:check/want check) ok)
         base {:check/id         (:check/id check)
               :check/layer      (:check/layer check)
               :check/operation  (:check/operation check)
