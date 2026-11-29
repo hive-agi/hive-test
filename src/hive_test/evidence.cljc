@@ -615,3 +615,32 @@
 (mc/=> earliest-failures [:=> [:cat [:sequential :map]] [:sequential :map]])
 (mc/=> sensor-findings  [:=> [:cat :any [:sequential :map]] [:sequential :map]])
 (mc/=> read-run         [:=> [:cat :map] :map])
+(mc/=> normalize-sensor [:=> [:cat [:maybe :map]] :map])
+(mc/=> normalize-observation [:=> [:cat [:maybe :map]] :map])
+(mc/=> check-problems
+       [:=> [:cat :any] [:sequential [:map [:path [:vector :any]] [:problem :string]]]])
+(mc/=> plan-problems
+       [:=> [:cat :any] [:vector [:map [:path [:vector :any]] [:problem :string]]]])
+(mc/=> valid-plan? [:=> [:cat :any] :boolean])
+(mc/=> identity-mismatch
+       [:=> [:cat :any :map :map]
+        [:maybe [:enum :foreign-run :foreign-operation :foreign-request
+                 :stale-revision :foreign-provenance]]])
+(mc/=> explained-failures
+       [:=> [:cat [:sequential :map]]
+        [:vector [:map [:check/id :keyword] [:explained-by :string]]]])
+(mc/=> diagnose
+       [:=> [:cat :any [:sequential :map] :map]
+        [:map [:report/run :any]
+         [:report/status [:enum :passed :failed :incomplete]]
+         [:report/pass? :boolean]
+         [:report/checks [:vector :map]]
+         [:report/failures [:vector :map]]
+         [:report/explained [:vector :map]]
+         [:report/incomplete [:vector :keyword]]
+         [:report/causes :map]
+         [:report/rejected [:vector :map]]
+         [:report/sensors [:vector :map]]]])
+(mc/=> boundary [:=> [:cat :map] :map])
+(mc/=> boundaries [:=> [:cat :map] [:vector :map]])
+(mc/=> summary [:=> [:cat :map] :string])

@@ -33,7 +33,8 @@
    empty answer and an unasked question are precisely the two things this
    namespace exists to keep apart: a store that quietly returns nothing is
    indistinguishable from a run in which nothing was observed."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [hive-test.contract :as mc]))
 
 ;; SPDX-License-Identifier: MIT
 
@@ -42,11 +43,9 @@
 (defprotocol IEvidenceStore
   "Facts in, the same facts out, and a conjunctive query over them.
 
-   A fact is a map carrying ONE identity namespace -- `:check/*` for an
-   expected check, `:evidence/*` for an observation, `:sensor/*` for a sensor's
-   readiness -- plus the `:fact/run` and `:fact/kind` the store stamps on
-   write. Nothing else is required of the shape: the portable core's predicates
-   are plain map lookups, so an adapter stores them as-is."
+   A fact is a map with an identity key. `:check/id` identifies a check,
+   `:evidence/id` an observation, `:sensor/id` a sensor and `:receipt/id`
+   a sealed receipt. The store stamps `:fact/run` and `:fact/kind` on write."
 
   (-store-facts! [store run-id facts]
     "Persist `facts` for `run-id`, stamping `:fact/run` and `:fact/kind`.
@@ -65,15 +64,20 @@
   (-clear-facts! [store]
     "Drop every fact. Returns the store."))
 
+(def EvidenceStore
+  "Contract for values implementing the evidence store port."
+  [:fn #(satisfies? IEvidenceStore %)])
+
 ;; ── fact identity ────────────────────────────────────────────────────────────
 
 (defn fact-kind
-  "Which of the three fact kinds `fact` is, by its identity key."
+  "Which fact kind `fact` is, by its identity key."
   [fact]
   (cond
     (contains? fact :check/id)    :check
     (contains? fact :evidence/id) :evidence
     (contains? fact :sensor/id)   :sensor
+    (contains? fact :receipt/id)  :receipt
     :else                         :unknown))
 
 (defn fact-key
@@ -81,12 +85,13 @@
 
    A sensor is scoped to its run (the same sensor id is one RUN's readiness), a
    check is global (a plan is not per-run), and evidence is identified by its
-   own id."
+   own id. A receipt has one identity within the run’s retention boundary."
   [fact]
   (cond
     (:check/id fact)    [:check (:check/id fact)]
     (:evidence/id fact) [:evidence (:evidence/id fact)]
     (:sensor/id fact)   [:sensor (:sensor/id fact) (:sensor/run fact)]
+    (:receipt/id fact)  [:receipt (:receipt/id fact)]
     :else               [:anon (hash fact)]))
 
 (defn stamp
@@ -251,3 +256,17 @@
   "`q` over `store`, answered by `-query`."
   [store q inputs]
   (-query store q inputs))
+
+(mc/=> fact-kind [:=> [:cat :map] [:enum :check :evidence :sensor :receipt :unknown]])
+(mc/=> fact-key [:=> [:cat :map] [:vector :any]])
+(mc/=> stamp [:=> [:cat :any :map] :map])
+(mc/=> variable? [:=> [:cat :any] :boolean])
+(mc/=> query-problems
+       [:=> [:cat :any] [:vector [:map [:path [:vector :any]] [:problem :string]]]])
+(mc/=> valid-query? [:=> [:cat :any] :boolean])
+(mc/=> check-query! [:=> [:cat :any] :map])
+(mc/=> solve
+       [:=> [:cat [:maybe [:sequential :map]] :any [:maybe [:sequential :any]]]
+        [:set [:vector :any]]])
+(mc/=> query
+       [:=> [:cat EvidenceStore :any [:maybe [:sequential :any]]] [:set [:vector :any]]])
