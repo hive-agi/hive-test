@@ -33,7 +33,8 @@
    empty answer and an unasked question are precisely the two things this
    namespace exists to keep apart: a store that quietly returns nothing is
    indistinguishable from a run in which nothing was observed."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [hive-test.contract :as mc]))
 
 ;; SPDX-License-Identifier: MIT
 
@@ -62,6 +63,10 @@
 
   (-clear-facts! [store]
     "Drop every fact. Returns the store."))
+
+(def EvidenceStore
+  "Contract for values implementing the evidence store port."
+  [:fn #(satisfies? IEvidenceStore %)])
 
 ;; ── fact identity ────────────────────────────────────────────────────────────
 
@@ -251,3 +256,17 @@
   "`q` over `store`, answered by `-query`."
   [store q inputs]
   (-query store q inputs))
+
+(mc/=> fact-kind [:=> [:cat :map] [:enum :check :evidence :sensor :receipt :unknown]])
+(mc/=> fact-key [:=> [:cat :map] [:vector :any]])
+(mc/=> stamp [:=> [:cat :any :map] :map])
+(mc/=> variable? [:=> [:cat :any] :boolean])
+(mc/=> query-problems
+       [:=> [:cat :any] [:vector [:map [:path [:vector :any]] [:problem :string]]]])
+(mc/=> valid-query? [:=> [:cat :any] :boolean])
+(mc/=> check-query! [:=> [:cat :any] :map])
+(mc/=> solve
+       [:=> [:cat [:maybe [:sequential :map]] :any [:maybe [:sequential :any]]]
+        [:set [:vector :any]]])
+(mc/=> query
+       [:=> [:cat EvidenceStore :any [:maybe [:sequential :any]]] [:set [:vector :any]]])

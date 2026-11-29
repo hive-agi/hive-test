@@ -14,7 +14,8 @@
    copy evict an earlier run's snapshot and a replay would silently answer with
    the wrong run's case. The run is the retention boundary, so it is part of the
    key."
-  (:require [hive-test.evidence.port :as port]))
+  (:require [hive-test.contract :as mc]
+            [hive-test.evidence.port :as port]))
 
 ;; SPDX-License-Identifier: MIT
 
@@ -64,3 +65,9 @@
   [store run-id run]
   (port/-store-facts! store run-id
                       (concat (:evidence run) (:sensors run))))
+
+(mc/=> memory-store [:=> [:cat] port/EvidenceStore])
+(mc/=> store-plan!
+       [:=> [:cat port/EvidenceStore :any [:sequential :map]] port/EvidenceStore])
+(mc/=> store-run!
+       [:=> [:cat port/EvidenceStore :any :map] port/EvidenceStore])
