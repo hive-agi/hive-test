@@ -352,8 +352,9 @@
 
 (defn- merge-witness
   "Collapse several valid witnesses of one check into the one the report shows.
-   A failure or error wins over a success. Among conflicting successes, the
-   witness satisfying `want` wins; among equals the earliest `:evidence/at` wins."
+   Errors and failures take priority. Among conflicting successful observations,
+   choose the witness that violates `want`. For equal verdicts, choose the
+   earliest `:evidence/at`."
   [want evs]
   (when (seq evs)
     (let [rank (fn [ev]
