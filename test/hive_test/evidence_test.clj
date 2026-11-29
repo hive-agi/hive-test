@@ -127,6 +127,26 @@
     (is (= :passed (:report/status r)))
     (is (true? (:report/pass? r)))))
 
+(deftest exact-positive-witness-defeats-expected-absence
+  (let [plan [{:check/id :c/no-dup :check/operation :flowers/create-item
+               :check/revision 7 :check/layer :persistence :check/want :absent}]
+        r    (ev/diagnose run plan
+                          {:evidence [(obs :c/no-dup :absent {:at 1000})
+                                      (obs :c/no-dup :ok {:at 2000})]})
+        row  (first (:report/checks r))]
+    (is (= :failed (:report/status r)))
+    (is (= :expected-absent-found-present (:reason row)))
+    (is (= :ok (get-in row [:witness :observed])))
+    (is (= 2000 (get-in row [:witness :at])))))
+
+(deftest malformed-dependencies-are-reported-without-traversal
+  (let [check {:check/id :c/invalid-deps :check/operation :op/invalid-deps
+               :check/revision 7 :check/layer :client :check/want :present
+               :check/depends-on 5}]
+    (is (= [{:path [:checks 0 :check/depends-on]
+             :problem "depends-on must be a vector of check ids"}]
+           (ev/plan-problems [check])))))
+
 (deftest absence-where-presence-was-required-is-a-failure
   (let [r (ev/diagnose run [(check :c/persisted :persistence)]
                        {:evidence [(obs :c/persisted :absent)]})]
