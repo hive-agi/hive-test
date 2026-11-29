@@ -42,11 +42,9 @@
 (defprotocol IEvidenceStore
   "Facts in, the same facts out, and a conjunctive query over them.
 
-   A fact is a map carrying ONE identity namespace -- `:check/*` for an
-   expected check, `:evidence/*` for an observation, `:sensor/*` for a sensor's
-   readiness -- plus the `:fact/run` and `:fact/kind` the store stamps on
-   write. Nothing else is required of the shape: the portable core's predicates
-   are plain map lookups, so an adapter stores them as-is."
+   A fact is a map with an identity key. `:check/id` identifies a check,
+   `:evidence/id` an observation, `:sensor/id` a sensor and `:receipt/id`
+   a sealed receipt. The store stamps `:fact/run` and `:fact/kind` on write."
 
   (-store-facts! [store run-id facts]
     "Persist `facts` for `run-id`, stamping `:fact/run` and `:fact/kind`.
@@ -68,12 +66,13 @@
 ;; ── fact identity ────────────────────────────────────────────────────────────
 
 (defn fact-kind
-  "Which of the three fact kinds `fact` is, by its identity key."
+  "Which fact kind `fact` is, by its identity key."
   [fact]
   (cond
     (contains? fact :check/id)    :check
     (contains? fact :evidence/id) :evidence
     (contains? fact :sensor/id)   :sensor
+    (contains? fact :receipt/id)  :receipt
     :else                         :unknown))
 
 (defn fact-key
@@ -81,12 +80,13 @@
 
    A sensor is scoped to its run (the same sensor id is one RUN's readiness), a
    check is global (a plan is not per-run), and evidence is identified by its
-   own id."
+   own id. A receipt has one identity within the run’s retention boundary."
   [fact]
   (cond
     (:check/id fact)    [:check (:check/id fact)]
     (:evidence/id fact) [:evidence (:evidence/id fact)]
     (:sensor/id fact)   [:sensor (:sensor/id fact) (:sensor/run fact)]
+    (:receipt/id fact)  [:receipt (:receipt/id fact)]
     :else               [:anon (hash fact)]))
 
 (defn stamp

@@ -15,7 +15,7 @@
 
    What is checked, and why each part is here rather than in the adapter:
 
-   - the three facts round-trip through the port with the store stamping
+   - each fact kind round-trips through the port with the store stamping
      :fact/run and :fact/kind by identity key, so an adapter cannot relabel an
      observation as a check;
    - re-storing replaces (retries are idempotent), never duplicates;
@@ -88,10 +88,24 @@
   (let [s (fresh)]
     (port/-store-facts! s run [(check-fact :ck/one)
                                (evidence-fact u1 :ok)
-                               (sensor-fact :sensor/browser :ready)])
-    (is (= #{:check :evidence :sensor}
-           (into #{} (map port/fact-kind (port/-facts-of s run))))
+                               (sensor-fact :sensor/browser :ready)
+                               {:receipt/id run :receipt/body "{:result :ready}"}])
+    (is (= #{:check :evidence :sensor :receipt}
+           (into #{} (map :fact/kind (port/-facts-of s run))))
         "each fact carries the kind its identity key names")))
+
+(deftest a-receipt-has-a-stable-run-local-identity
+  (let [store (fresh)
+        query '{:find [?body]
+                :in [?run]
+                :where [[?receipt :fact/run ?run]
+                        [?receipt :receipt/id ?run]
+                        [?receipt :receipt/body ?body]]}]
+    (port/-store-facts! store run [{:receipt/id run :receipt/body "first"}])
+    (port/-store-facts! store run [{:receipt/id run :receipt/body "second"}])
+    (is (= #{["second"]} (port/-query store query [run])))
+    (is (= 1 (count (port/-facts-of store run))))
+    (is (empty? (port/-query store query [:run/foreign])))))
 
 (deftest a-store-stamps-run-and-kind-itself
   (let [s (fresh)
