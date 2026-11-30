@@ -36,7 +36,9 @@
 
    Rationale: hive memory [[20261127194239-773ad1db]] (HIVE-ACTION-COVERAGE P0)."
   (:require [clojure.string :as str]
-            [hive-test.contract :as mc]))
+            [hive-test.contract :as mc]
+            [hive-test.reachability.path :as rpath]
+            [hive-test.reachability.unresolved :as unresolved]))
 
 ;; SPDX-License-Identifier: MIT
 
@@ -74,8 +76,15 @@
 (def HttpCall
   [:map [:method Method] [:path FePath]])
 
+(def UnresolvedCall
+  "An http call the extractor saw but could not pin: only what is known is
+   present (see hive-test.reachability.unresolved)."
+  [:map [:method {:optional true} Method] [:path {:optional true} FePath]
+        [:reason {:optional true} :keyword] [:src {:optional true} Src]])
+
 (def Event
   [:map [:http {:optional true} [:vector HttpCall]]
+        [:unresolved-http {:optional true} [:vector UnresolvedCall]]
         [:dispatch {:optional true} [:vector :keyword]]
         [:src {:optional true} Src]])
 
@@ -110,7 +119,8 @@
         [:waivers {:optional true} [:vector Waiver]]])
 
 (def VerdictKind
-  [:enum :covered :missing-ui :dead-alias :orphan-event :broken :unmounted-table])
+  [:enum :covered :missing-ui :unresolved-transport :dead-alias :orphan-event
+   :unresolved-call :broken :unmounted-table])
 
 (def Verdict
   "One finding. :id names its subject (a handler, an event, a call, a route
@@ -149,27 +159,8 @@
 
 ;; ── path join ────────────────────────────────────────────────────────────────
 
-(def ^:private param-marker
-  "Stands in for a non-string element of a vector FE path while it is rendered."
-  "{*}")
-
-(defn- param-segment?
-  "True for a template segment that is not a literal: `:id` (pedestal, reitit),
-   `{id}` (Go, OpenAPI), `*rest` (wildcards), or one holding a rendered
-   non-literal part."
-  [s]
-  (or (str/starts-with? s ":")
-      (str/starts-with? s "*")
-      (str/includes? s "{")))
-
-(defn- render-path
-  "A path as one string: vector elements are concatenated, non-strings
-   becoming the param marker. The query string is dropped."
-  [path]
-  (let [s (if (string? path)
-            path
-            (apply str (map #(if (string? %) % param-marker) path)))]
-    (first (str/split s #"\?" 2))))
+;; The join itself lives in hive-test.reachability.path; `segments` and
+;; `serves?` stay here as the public, contracted entry points.
 
 (defn segments
   "A path normalised to segments: literal segments stay strings, a non-literal
@@ -177,24 +168,13 @@
    FE path vector ([\"/flowers/stock/\" id-form]); empty segments are dropped,
    so leading, trailing and doubled slashes do not matter."
   [path]
-  (into []
-        (comp (remove str/blank?)
-              (map #(if (param-segment? %) :param %)))
-        (str/split (render-path path) #"/")))
-
-(defn- segments-match?
-  "FE segments `fe` hit the BE template segments `be`: same length, a BE :param
-   takes any FE segment, a BE literal only the equal FE literal."
-  [fe be]
-  (and (= (count fe) (count be))
-       (every? true? (map (fn [f b] (or (= :param b) (= f b))) fe be))))
+  (rpath/segments path))
 
 (defn serves?
   "True when `route` serves the FE `call`: the same method and a path that
    matches the route's template segment by segment."
   [route call]
-  (and (= (:method route) (:method call))
-       (segments-match? (segments (:path call)) (segments (:path route)))))
+  (rpath/serves? route call))
 
 ;; ── validation ───────────────────────────────────────────────────────────────
 ;; Hand-written, so it runs without malli (hive-test declares no malli dep).
@@ -238,7 +218,9 @@
       [(problem path "an event is keyword -> map")]
       (concat (when-not (every? keyword? (:dispatch e))
                 [(problem (conj path :dispatch) ":dispatch is a vector of event keywords")])
-              (mapcat (fn [i c] (call-problems (conj path :http i) c)) (range) (:http e))))))
+              (mapcat (fn [i c] (call-problems (conj path :http i) c)) (range) (:http e))
+              (mapcat (fn [i c] (unresolved/problems (conj path :unresolved-http i) c))
+                      (range) (:unresolved-http e))))))
 
 (defn- route-problems [path r]
   (node-problems path r [[#(contains? http-methods (:method %)) "a route needs a lower-case :method"]
@@ -309,12 +291,14 @@
 
 (def verdict-order
   "Verdict kinds in report order; also the :severity each one carries."
-  {:missing-ui      [0 :error]
-   :broken          [1 :error]
-   :orphan-event    [2 :warning]
-   :dead-alias      [3 :warning]
-   :unmounted-table [4 :warning]
-   :covered         [5 :info]})
+  {:missing-ui           [0 :error]
+   :broken               [1 :error]
+   :unresolved-transport [2 :error]
+   :orphan-event         [3 :warning]
+   :unresolved-call      [4 :warning]
+   :dead-alias           [5 :warning]
+   :unmounted-table      [6 :warning]
+   :covered              [7 :info]})
 
 (defn- mutating?
   "A route's own :mutating? wins; otherwise its method decides."
@@ -362,10 +346,14 @@
 
 (defn- action-verdicts
   "Per handler: :covered when any of its routes is reached (and :dead-alias for
-   each unreached route of it), :missing-ui when none is and it has a mutating,
-   unwaived route. Unreached reads and fully waived actions get no verdict."
+   each unreached route of it). When none is and it has a mutating, unwaived
+   route: :unresolved-transport if a REACHED event holds an unresolved call
+   compatible with one of those routes (a control may well perform the action;
+   the verdict names the calls under :calls), else :missing-ui. Unreached reads
+   and fully waived actions get no verdict."
   [{:keys [routes events waivers]} {reached-routes :routes reached-events :events}]
-  (let [orphan-calls (for [[k _] events :when (not (contains? reached-events k))
+  (let [open         (unresolved/reached-calls events reached-events)
+        orphan-calls (for [[k _] events :when (not (contains? reached-events k))
                            c (event-calls events k)]
                        c)]
     (mapcat
@@ -384,8 +372,11 @@
                             {:route (route-ref r) :covered-by (mapv route-ref hit)})))
 
            (seq live)
-           [(verdict :missing-ui handler (cond-> {:routes (mapv route-ref live)}
-                                           (seq orphan) (assoc :orphan-events (vec orphan))))]
+           (let [suspects (unresolved/suspects open live)]
+             [(verdict (if (seq suspects) :unresolved-transport :missing-ui) handler
+                       (cond-> {:routes (mapv route-ref live)}
+                         (seq suspects) (assoc :calls (mapv unresolved/call-ref suspects))
+                         (seq orphan) (assoc :orphan-events (vec orphan))))])
 
            :else nil)))
      (group-by :handler routes))))
@@ -414,6 +405,18 @@
                       :reached? (contains? reached-events k)}
                (get-in events [k :src]) (assoc :src (get-in events [k :src]))))))
 
+(defn- unresolved-call-verdicts
+  "Every unresolved call of a reached event, unless waived by :event.
+   :candidates are the handlers of the routes it is compatible with; none means
+   no route could serve it whatever the unknown part turns out to be."
+  [{:keys [events routes waivers]} {reached-events :events}]
+  (distinct
+   (for [c (unresolved/reached-calls events reached-events)
+         :when (not-any? #(and (contains? % :event) (= (:event %) (:event c))) waivers)]
+     (verdict :unresolved-call (select-keys c [:event :method :path])
+              (assoc (dissoc (unresolved/call-ref c) :event :method :path)
+                     :candidates (unresolved/candidates routes c))))))
+
 (defn- unmounted-table-verdicts
   "Route tables the extractor found no caller for (optional input)."
   [{:keys [route-tables]}]
@@ -424,10 +427,12 @@
 (defn verdicts
   "Sweep: every finding over `graph`, sorted by severity then id. Each is
    {:verdict kind :id subject :severity :error|:warning|:info ...}:
-   :covered / :missing-ui (id = handler qn), :dead-alias (id = {:handler
-   :method :path}), :orphan-event (id = event), :broken (id = {:event :method
-   :path}), :unmounted-table (id = route table). Waived routes never yield
-   :missing-ui; `report` lists them under :waived."
+   :covered / :missing-ui / :unresolved-transport (id = handler qn),
+   :dead-alias (id = {:handler :method :path}), :orphan-event (id = event),
+   :broken and :unresolved-call (id = {:event :method :path}, the unknown keys
+   absent for the latter), :unmounted-table (id = route table). Waived routes
+   never yield :missing-ui or :unresolved-transport; `report` lists them under
+   :waived."
   [graph]
   (let [g       (update graph :waivers #(or % []))
         reached (reachable g)]
@@ -435,13 +440,14 @@
                   (concat (action-verdicts g reached)
                           (orphan-event-verdicts g reached)
                           (broken-verdicts g reached)
+                          (unresolved-call-verdicts g reached)
                           (unmounted-table-verdicts g))))))
 
 ;; ── ratchet ──────────────────────────────────────────────────────────────────
 
 (def blocking-kinds
   "Verdict kinds that fail `report` unless the baseline already holds them."
-  #{:missing-ui :broken})
+  #{:missing-ui :broken :unresolved-transport})
 
 (defn- identity-of [v] (select-keys v [:verdict :id]))
 
