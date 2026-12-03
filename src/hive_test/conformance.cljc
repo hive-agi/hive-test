@@ -152,8 +152,8 @@
 (defn replay
   "Replay `trace` on `impl`. nil when every abstracted state equals the
    trace's; else the first failure, carrying the trace and its seed."
-  [impl trace]
-  (let [trace (as-trace trace)
+  [impl trace-input]
+  (let [trace (as-trace trace-input)
         init  (start impl trace)
         end  (if (:failure init)
                init
@@ -188,7 +188,7 @@
    `:seeds` and `:traces` count the traces actually replayed. An empty
    `traces` fails with `:reason :no-traces`: nothing was tested."
   [impl traces]
-  (let [rows             (map (fn [t] (let [t (as-trace t)] [t (replay impl t)])) traces)
+  (let [rows             (map (fn [t] [t (replay impl t)]) (map as-trace traces))
         [passed failing] (split-with (comp nil? second) rows)]
     (summary (map first passed)
              (or (second (first failing))
