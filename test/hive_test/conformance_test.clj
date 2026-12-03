@@ -206,6 +206,17 @@
   (is (every? #(:test (meta %)) generated))
   (is (= :tested (:status (@(first generated))))))
 
+(def ^:private two-way
+  "Two commands, both always enabled: a fair walk starts with either."
+  {:init     (fn [] 0)
+   :commands {:a {:next (fn [m _] (+ m 1))}
+              :b {:next (fn [m _] (+ m 10))}}})
+
+(deftest walks-do-not-all-start-with-the-same-command
+  (testing "the default seeds 0..7 reach more than one first command"
+    (is (< 1 (count (set (map #(:command (first (:steps (c/random-walk two-way % 4))))
+                              (range 8))))))))
+
 (deftest trace-cases-are-numbered
   (is (= [["trace-0" {:steps []}] ["trace-1" {:steps [] :seed 4}]]
          (c/trace-cases [{:steps []} {:steps [] :seed 4}]))))
