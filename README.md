@@ -344,6 +344,45 @@ properties.
 (props/defprop-idempotent normalize-idempotent normalize gen-input)
 ```
 
+## Trace conformance
+
+`hive-test.conformance` replays model traces on an implementation and checks,
+after every step, that the implementation's state, mapped through an
+abstraction function, equals the model's state. Use it for hand-written code
+(effects, adapters) that a proof of the model does not cover.
+
+A trace is `{:init s :seed n :steps [{:command id :input x :state-after s} ...]}`
+(`:init` and `:seed` optional); a bare vector of steps, such as a parsed TLC
+trace, is accepted too. The model is a `hive-test.stateful` Machine.
+
+```clojure
+(require '[hive-test.conformance :as conf])
+
+(def impl
+  {:init     (fn [] {:cents 0 :log []})
+   :commands {:pay    (fn [s input] ...)    ; impl-state, input -> impl-state'
+              :refund (fn [s input] ...)}
+   :abstract (fn [s] {:balance (quot (:cents s) 100) :seen (set (:log s))})})
+
+;; every transition found by stateful exploration, plus one walk per seed
+(conf/check impl machine {:seeds [0 1 2] :walk-length 32})
+;; => {:status :tested :seeds [0 1 2] :traces 48 :steps 228}
+
+;; your own traces (e.g. from TLC)
+(conf/conform impl [tlc-steps])
+
+;; on failure, :failure holds :step :command :input :expected :actual and the
+;; exact :trace (and :seed); replaying it alone fails again
+(conf/replay impl (:trace (:failure result)))
+
+;; {:seeds :trials} for an evidence bundle's :tested entry, nil unless :tested
+(conf/tested-evidence result)
+```
+
+Tests: `(conf/defconformance name impl machine opts)` emits one deftest per
+machine; `(conf/deftraces name impl traces)` defines one test per trace,
+`name-trace-0`, `name-trace-1`, ... (JVM only).
+
 ## Kaocha MCP adapter
 
 A stdio JSON-RPC server exposing Kaocha test execution as MCP tools:
