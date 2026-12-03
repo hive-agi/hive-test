@@ -96,7 +96,7 @@
   [machine seed length]
   (let [init  ((:init machine))
         walks (iterate #(some->> % (walk-step machine))
-                       [[{:state-after init}] (rng/make-rng seed)])
+                       [[{:state-after init}] (rng/next-rng (rng/make-rng seed))])
         steps (first (last (take-while some? (take (inc length) walks))))]
     {:init init :seed seed :steps (subvec steps 1)}))
 
