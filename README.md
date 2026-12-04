@@ -425,6 +425,49 @@ Tests: `(conf/defconformance name impl machine opts)` emits one deftest per
 machine; `(conf/deftraces name impl machine traces)` defines one test per
 trace, `name-trace-0`, `name-trace-1`, ... (JVM only).
 
+### Refusal conformance
+
+Trace conformance only replays commands that the model enables.
+`hive-test.conformance.refusal` checks the other half. It visits every model
+state that exploration reaches, under the same bounds. In each state it
+tries every command whose `:pre` is false there, with the inputs the model's
+`:args` give for that state. The implementation's abstracted state must be
+unchanged afterwards. The implementation is driven to each state once, along
+the shortest model path, in a single breadth-first pass over the
+exploration's parent tree, and is checked against the model on the way.
+
+```clojure
+(require '[hive-test.conformance.refusal :as refusal])
+
+(refusal/check impl machine)
+;; => {:status :tested :states 9 :disabled-commands-tried 24
+;;     :bounds {:depth 20 :explored-states 9 :truncated? false :dropped-checks 0}
+;;     :uncovered #{}}
+
+;; a toggle on a removed id that creates a phantom entry:
+;; {:status :failed ... :failure {:reason :state-changed :command :toggle :input :a
+;;   :model {} :path [] :expected {} :actual {:a :done} :changes {:a [nil :done]}}}
+
+;; also require an explicit refusal (default: the command threw)
+(refusal/check impl machine {:must-refuse true
+                             :refused? (fn [{:keys [value error]}] (some? error))})
+```
+
+Reasons, a closed set (`refusal/reasons`):
+
+- `:state-changed`: a disabled command changed the state. The failure names
+  the command, its input, the model state, a shortest `:path` to that state,
+  and `:changes`, a map from each changed field to `[old new]`.
+- `:accepted-disabled`: under `:must-refuse`, a disabled command was
+  accepted without an explicit refusal.
+- `:mismatch` and `:error`: driving the implementation to the state
+  diverged or threw.
+- `:no-checks`: no disabled command was tried. Zero checks is never `:tested`.
+
+`:max-checks` caps the commands tried. The dropped checks are counted in
+`:bounds`. A store that silently ignores a disabled command passes by
+default and fails under `:must-refuse`.
+
 ## Kaocha MCP adapter
 
 A stdio JSON-RPC server exposing Kaocha test execution as MCP tools:

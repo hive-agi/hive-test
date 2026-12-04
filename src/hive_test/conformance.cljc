@@ -226,8 +226,9 @@
    :causes  (mapv (fn [c] {:class (class-name c) :message (ex-message c)})
                   (take-while some? (rest (iterate ex-cause e))))})
 
-(defn- attempt
-  "`{:value (apply f args)}`, or `{:error ...}` when it throws."
+(defn attempt
+  "`{:value (apply f args)}`, or `{:error data}` when it throws, `data` being
+   the class name, message, ex-data and cause chain of what was thrown."
   [f & args]
   (try {:value (apply f args)}
        (catch #?(:clj Throwable :cljs :default :default Exception) e
