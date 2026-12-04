@@ -546,6 +546,7 @@
 (mc/=> random-walk        [:=> [:cat sf/Machine :int [:int {:min 0}]] Trace])
 (mc/=> as-trace           [:=> [:cat TraceInput] TraceInput])
 (mc/=> trace-violation    [:=> [:cat sf/Machine TraceInput] [:maybe Failure]])
+(mc/=> attempt            [:=> [:cat ifn? [:* :any]] [:or [:map [:value :any]] [:map [:error ErrorData]]]])
 (mc/=> replay             [:=> [:cat Impl sf/Machine TraceInput] [:maybe Failure]])
 (mc/=> conform            [:=> [:cat Impl sf/Machine [:sequential TraceInput] [:? Opts]] Result])
 (mc/=> traces             [:=> [:cat sf/Machine Opts] [:vector Trace]])
