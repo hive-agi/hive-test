@@ -131,7 +131,7 @@
   "nil when the disabled command `[cmd input]`, applied to the implementation
    at model state `id`, left its abstracted state `before` unchanged (and,
    under :must-refuse, was refused); else the failure."
-  [impl opts graph id {:keys [state seen]} [cmd input]]
+  [{:keys [impl opts graph]} id {:keys [state seen]} [cmd input]]
   (let [out   (run-command impl state cmd input)
         after (if (:error out) {:value seen} (c/attempt (:abstract impl) (:value out)))
         at    {:command cmd :input input :model (get-in graph [:states id])
@@ -149,29 +149,39 @@
 
 ;; ── the run ────────────────────────────────────────────────────────────────
 
+(defn- try-check
+  "`acc` after trying the disabled command `chk` at `here`, a map of the
+   state `:id` and the implementation `:driven` there."
+  [ctx {:keys [id driven]} acc chk]
+  (let [counted (-> acc (update :tried inc) (update :exercised conj (first chk)))]
+    (if-let [f (refusal-failure ctx id driven chk)]
+      (reduced (assoc counted :failure f))
+      counted)))
+
 (defn- try-checks
-  "`acc` after trying the disabled `checks` of state `id`, at most what the
+  "`acc` after trying the commands disabled at state `id`, at most what the
    :max-checks budget leaves; stops at the first failure."
-  [impl opts graph id driven acc checks]
-  (reduce (fn [acc chk]
-            (let [acc (-> acc (update :tried inc) (update :exercised conj (first chk)))]
-              (if-let [f (refusal-failure impl opts graph id driven chk)]
-                (reduced (assoc acc :failure f))
-                acc)))
+  [{:keys [machine opts graph] :as ctx} id driven acc]
+  (reduce #(try-check ctx {:id id :driven driven} %1 %2)
           acc
-          (take (- (:max-checks opts) (:tried acc)) checks)))
+          (take (- (:max-checks opts) (:tried acc))
+                (disabled machine (get-in graph [:states id])))))
+
+(defn- stop-on-failure
+  "`acc` wrapped in `reduced` when it carries a failure."
+  [acc]
+  (if (:failure acc) (reduced acc) acc))
 
 (defn- visit
   "`acc` after driving the implementation to state `id` and trying the
-   commands disabled there."
-  [impl machine opts graph acc id]
+   commands disabled there. `ctx` is {:impl :machine :opts :graph}."
+  [{:keys [impl graph] :as ctx} acc id]
   (let [driven (drive impl graph (:impls acc) id)]
     (if-let [f (:failure driven)]
       (reduced (assoc acc :failure f))
-      (let [acc (-> acc (assoc-in [:impls id] (:state driven)) (update :states inc))
-            acc (try-checks impl opts graph id driven acc
-                            (disabled machine (get-in graph [:states id])))]
-        (if (:failure acc) (reduced acc) acc)))))
+      (stop-on-failure
+       (try-checks ctx id driven
+                   (-> acc (assoc-in [:impls id] (:state driven)) (update :states inc)))))))
 
 (defn- total-checks
   "How many disabled commands the explored states hold, cap or not."
@@ -208,7 +218,8 @@
   [impl machine & [opts]]
   (let [o     (merge default-opts opts)
         graph (sf/explore machine (:explore o))
-        acc   (reduce #(visit impl machine o graph %1 %2)
+        ctx   {:impl impl :machine machine :opts o :graph graph}
+        acc   (reduce #(visit ctx %1 %2)
                       {:impls {} :states 0 :tried 0 :exercised #{}}
                       (bfs-order graph))]
     (summary machine o graph acc)))

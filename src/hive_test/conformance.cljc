@@ -577,9 +577,9 @@
 #?(:clj
    (defn intern-trace-tests!
      "Intern in `ns` one test var `<base>-<suffix>` per `trace-cases` of
-      `traces`; each asserts `impl` conforms to `machine` on that trace alone.
-      Returns the interned vars."
-     [ns base impl machine traces]
+      `traces`; each asserts `impl` conforms to `machine` (both given in
+      `subject`) on that trace alone. Returns the interned vars."
+     [ns base {:keys [impl machine]} traces]
      (require 'clojure.test)
      (let [is* (fn [r] ((resolve 'clojure.test/do-report)
                         {:type (if (= :tested (:status r)) :pass :fail)
@@ -591,7 +591,9 @@
                        (fn [] (conform impl machine [t]))))
              (trace-cases traces)))))
 
-#?(:clj (mc/=> intern-trace-tests! [:=> [:cat :any :symbol Impl sf/Machine [:sequential TraceInput]] [:vector :any]]))
+#?(:clj (mc/=> intern-trace-tests! [:=> [:cat :any :symbol [:map [:impl Impl] [:machine sf/Machine]]
+                                          [:sequential TraceInput]]
+                                    [:vector :any]]))
 
 #?(:clj
    (defmacro deftraces
@@ -599,4 +601,4 @@
       validated against `machine` and replayed on `impl`: `<name>-trace-0`,
       `<name>-trace-1`, ... in the current namespace. JVM only."
      [name impl machine traces]
-     `(intern-trace-tests! *ns* '~name ~impl ~machine ~traces)))
+     `(intern-trace-tests! *ns* '~name {:impl ~impl :machine ~machine} ~traces)))
