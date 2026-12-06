@@ -5,8 +5,11 @@
    For each model state that `hive-test.stateful/explore` reaches within the
    bounds, and each command whose `:pre` is false there (its inputs drawn from
    the model's `:args` for that state), the implementation is driven to that
-   state along ONE shortest model path, and then the command is applied. The
-   implementation's abstracted state must be UNCHANGED. With `:must-refuse`
+   state along EVERY explored edge into it, and then the command is applied
+   to each implementation state so reached. The implementation's abstracted
+   state must be UNCHANGED. A bug that depends on history (a removed id kept
+   as a tombstone) shows only on a state reached by a longer path than the
+   shortest one, so the shortest path alone is not enough. With `:must-refuse`
    true, the implementation must also refuse explicitly, as the caller's
    `:refused?` predicate recognises on what it returned or threw.
 
@@ -15,11 +18,12 @@
    implementation state. A command that throws keeps the state it was given;
    a command the implementation lacks counts as refused.
 
-   Every state is reached by a single breadth-first pass over the
-   exploration's parent tree: each state's implementation state is its
-   parent's with one command applied, and it is checked against the model on
-   the way. This costs one command per explored state, not one path replay
-   per state.
+   One breadth-first pass over the exploration's parent tree keeps, per
+   state, the implementation state its tree edge builds; every other
+   explored edge is then driven from its source's kept state, checked
+   against the model, and the commands disabled where it lands are tried
+   unless that pair of model and implementation state was already checked.
+   This costs one command per explored edge, not one path replay per state.
 
    A RESULT has the same shape and vocabulary as a conformance Result: it
    counts what it checked (`:states`, `:disabled-commands-tried`), states its
@@ -90,6 +94,12 @@
                   :when (= [id cmd a] (get parent to))]
               to)))
 
+(defn- tree-edge?
+  "Whether the edge `[cmd a to]` out of `from` is the shortest-path tree's
+   edge into `to`."
+  [graph from [cmd a to]]
+  (= [from cmd a] (get-in graph [:parent to])))
+
 (defn bfs-order
   "Every state id of an explored `graph`, root first, each after its parent
    in the exploration's shortest-path tree: one breadth-first pass."
@@ -107,91 +117,135 @@
     (c/attempt f state input)
     {:error {:missing-command cmd}}))
 
-(defn- drive
-  "The implementation at state `id`: its parent's implementation state with
-   the tree edge into `id` applied (the initial state at the root), checked
-   against the model. `{:state s :seen abstract}` or `{:failure f}`."
-  [impl graph impls id]
-  (let [[pid cmd a] (get-in graph [:parent id])
-        out      (if (contains? (:parent graph) id)
-                   (run-command impl (impls pid) cmd a)
-                   (c/attempt (:init impl)))
-        seen     (if (:error out) out (c/attempt (:abstract impl) (:value out)))
-        expected (get-in graph [:states id])
-        at       {:model expected :path (sf/path-to graph id)}]
+(defn- arrival-path
+  "The command path an arrival names: the shortest path to its model state,
+   or, for an arrival along a non-tree edge `:via [from cmd a]`, the
+   shortest path to `from` and then that edge, the history that built it."
+  [graph {:keys [to via]}]
+  (if-let [[from cmd a] via]
+    (conj (sf/path-to graph from) [cmd a])
+    (sf/path-to graph to)))
+
+(defn- arrive
+  "The implementation outcome `out` (a `c/attempt` outcome) checked against
+   the model state at `where`, `{:to id :via edge-or-nil}`: `where` with the
+   implementation `:state` and its abstraction `:seen`, or `{:failure f}`."
+  [{:keys [impl graph]} out where]
+  (let [seen     (if (:error out) out (c/attempt (:abstract impl) (:value out)))
+        expected (get-in graph [:states (:to where)])
+        at       (delay {:model expected :path (arrival-path graph where)})]
     (cond
-      (:error seen)                 {:failure (assoc at :reason :error :error (:error seen))}
-      (not= expected (:value seen)) {:failure (assoc at :reason :mismatch :expected expected
-                                                     :actual (:value seen))}
-      :else                         {:state (:value out) :seen (:value seen)})))
+      (:error seen)                 {:failure (assoc @at :reason :error :error (:error seen))}
+      (not= expected (:value seen)) {:failure (assoc @at :reason :mismatch :expected expected
+                                                      :actual (:value seen))}
+      :else                         (assoc where :state (:value out) :seen (:value seen)))))
+
+(defn- tree-arrival
+  "The implementation at state `id` along the tree edge into it: its
+   parent's implementation state in `impls` with that edge's command
+   applied, or the initial state at the root."
+  [{:keys [impl graph] :as ctx} impls id]
+  (if-let [[pid cmd a] (get-in graph [:parent id])]
+    (arrive ctx (run-command impl (impls pid) cmd a) {:to id})
+    (arrive ctx (c/attempt (:init impl)) {:to id})))
+
+(defn- edge-arrival
+  "The implementation after the explored edge `[cmd a to]` out of `from`:
+   `cmd` applied to the implementation state kept for `from` in `impls`.
+   A non-tree edge reaches `to` by ANOTHER history than its shortest path,
+   and an implementation may hold another state there (a tombstone, a
+   counter): that state is checked like any other."
+  [{:keys [impl] :as ctx} impls from [cmd a to]]
+  (arrive ctx (run-command impl (impls from) cmd a) {:to to :via [from cmd a]}))
 
 ;; ── one disabled command ───────────────────────────────────────────────────
 
 (defn- refusal-failure
-  "nil when the disabled command `[cmd input]`, applied to the implementation
-   at model state `id`, left its abstracted state `before` unchanged (and,
-   under :must-refuse, was refused); else the failure."
-  [{:keys [impl opts graph]} id {:keys [state seen]} [cmd input]]
+  "nil when the disabled command `[cmd input]`, applied to the
+   implementation state of `arrival`, left its abstracted state `:seen`
+   unchanged (and, under :must-refuse, was refused); else the failure."
+  [{:keys [impl opts graph]} {:keys [to state seen] :as arrival} [cmd input]]
   (let [out   (run-command impl state cmd input)
         after (if (:error out) {:value seen} (c/attempt (:abstract impl) (:value out)))
-        at    {:command cmd :input input :model (get-in graph [:states id])
-               :path (sf/path-to graph id)}]
+        at    (delay {:command cmd :input input :model (get-in graph [:states to])
+                      :path (arrival-path graph arrival)})]
     (cond
       (:error after)
-      (assoc at :reason :error :error (:error after))
+      (assoc @at :reason :error :error (:error after))
 
       (not= seen (:value after))
-      (assoc at :reason :state-changed :expected seen :actual (:value after)
-                :changes (changes seen (:value after)))
+      (assoc @at :reason :state-changed :expected seen :actual (:value after)
+                 :changes (changes seen (:value after)))
 
       (and (:must-refuse opts) (not ((:refused? opts) out)))
-      (assoc at :reason :accepted-disabled :outcome out))))
+      (assoc @at :reason :accepted-disabled :outcome out))))
 
 ;; ── the run ────────────────────────────────────────────────────────────────
 
 (defn- try-check
-  "`acc` after trying the disabled command `chk` at `here`, a map of the
-   state `:id` and the implementation `:driven` there."
-  [ctx {:keys [id driven]} acc chk]
+  "`acc` after trying the disabled command `chk` on `arrival`."
+  [ctx arrival acc chk]
   (let [counted (-> acc (update :tried inc) (update :exercised conj (first chk)))]
-    (if-let [f (refusal-failure ctx id driven chk)]
+    (if-let [f (refusal-failure ctx arrival chk)]
       (reduced (assoc counted :failure f))
       counted)))
 
 (defn- try-checks
-  "`acc` after trying the commands disabled at state `id`, at most what the
-   :max-checks budget leaves; stops at the first failure."
-  [{:keys [machine opts graph] :as ctx} id driven acc]
-  (reduce #(try-check ctx {:id id :driven driven} %1 %2)
-          acc
-          (take (- (:max-checks opts) (:tried acc))
-                (disabled machine (get-in graph [:states id])))))
+  "`acc` after trying the commands disabled at `arrival`'s model state, at
+   most what the :max-checks budget leaves (the rest counted as
+   `:dropped`); stops at the first failure."
+  [{:keys [machine opts graph] :as ctx} arrival acc]
+  (let [all   (disabled machine (get-in graph [:states (:to arrival)]))
+        taken (take (max 0 (- (:max-checks opts) (:tried acc))) all)]
+    (reduce #(try-check ctx arrival %1 %2)
+            (update acc :dropped + (- (count all) (count taken)))
+            taken)))
+
+(defn- check-arrival
+  "`acc` after the disabled-command checks on `arrival`, once per distinct
+   pair of model state and implementation state: an edge that reaches a
+   state the implementation already holds there costs no check."
+  [ctx acc arrival]
+  (let [k [(:to arrival) (:state arrival)]]
+    (if (contains? (:checked acc) k)
+      acc
+      (try-checks ctx arrival (update acc :checked conj k)))))
 
 (defn- stop-on-failure
   "`acc` wrapped in `reduced` when it carries a failure."
   [acc]
   (if (:failure acc) (reduced acc) acc))
 
-(defn- visit
-  "`acc` after driving the implementation to state `id` and trying the
-   commands disabled there. `ctx` is {:impl :machine :opts :graph}."
-  [{:keys [impl graph] :as ctx} acc id]
-  (let [driven (drive impl graph (:impls acc) id)]
-    (if-let [f (:failure driven)]
+(defn- cross
+  "`acc` after driving the implementation along the non-tree `edge` out of
+   `from` and checking where it arrives."
+  [ctx from acc edge]
+  (let [there (edge-arrival ctx (:impls acc) from edge)]
+    (if-let [f (:failure there)]
       (reduced (assoc acc :failure f))
-      (stop-on-failure
-       (try-checks ctx id driven
-                   (-> acc (assoc-in [:impls id] (:state driven)) (update :states inc)))))))
+      (stop-on-failure (check-arrival ctx acc there)))))
 
-(defn- total-checks
-  "How many disabled commands the explored states hold, cap or not."
-  [machine graph]
-  (reduce + (map #(count (disabled machine %)) (vals (:states graph)))))
+(defn- visit
+  "`acc` after driving the implementation to state `id` along its tree
+   edge, trying the commands disabled there, then driving every other
+   explored edge out of `id` and trying the commands disabled where it
+   lands. `ctx` is {:impl :machine :opts :graph}."
+  [{:keys [graph] :as ctx} acc id]
+  (let [here (tree-arrival ctx (:impls acc) id)]
+    (if-let [f (:failure here)]
+      (reduced (assoc acc :failure f))
+      (let [acc (check-arrival ctx (-> acc (assoc-in [:impls id] (:state here)) (update :states inc))
+                               here)]
+        (stop-on-failure
+         (if (:failure acc)
+           acc
+           (reduce #(cross ctx id %1 %2) acc
+                   (remove #(tree-edge? graph id %) (get-in graph [:edges id])))))))))
 
 (defn- bounds
   "What the run covered and what the bounds cut."
-  [opts graph total]
-  (let [dropped (max 0 (- total (:max-checks opts)))]
+  [opts graph acc]
+  (let [dropped (:dropped acc)]
     {:depth           (:max-depth (:explore opts) 20)
      :explored-states (count (:states graph))
      :truncated?      (boolean (or (:truncated? graph) (pos? dropped)))
@@ -204,7 +258,7 @@
     (cond-> {:status                  (if failure :failed :tested)
              :states                  (:states acc)
              :disabled-commands-tried (:tried acc)
-             :bounds                  (bounds opts graph (total-checks machine graph))
+             :bounds                  (bounds opts graph acc)
              :uncovered               (reduce disj (set (keys (:commands machine))) (:exercised acc))}
       failure (assoc :failure failure))))
 
@@ -212,15 +266,17 @@
   "Refusal conformance of `impl` to `machine` within `opts` merged over
    `default-opts`: every command disabled in a reachable model state leaves
    the implementation's abstracted state unchanged there (and, under
-   `:must-refuse`, is refused as `:refused?` recognises). Stops at the first
-   failure. `:tested` means no disabled command changed anything in these
-   states within these bounds; zero commands tried is `:no-checks`."
+   `:must-refuse`, is refused as `:refused?` recognises), for every
+   implementation state that one explored edge reaches it in, not only the
+   one its shortest path builds. Stops at the first failure. `:tested` means
+   no disabled command changed anything in these states within these
+   bounds; zero commands tried is `:no-checks`."
   [impl machine & [opts]]
   (let [o     (merge default-opts opts)
         graph (sf/explore machine (:explore o))
         ctx   {:impl impl :machine machine :opts o :graph graph}
         acc   (reduce #(visit ctx %1 %2)
-                      {:impls {} :states 0 :tried 0 :exercised #{}}
+                      {:impls {} :states 0 :tried 0 :dropped 0 :checked #{} :exercised #{}}
                       (bfs-order graph))]
     (summary machine o graph acc)))
 

@@ -49,6 +49,22 @@
       (assoc-in [:commands :remove] (fn [s id] (dissoc s id)))
       (assoc-in [:commands :add] (fn [s id] (if (contains? s id) s (assoc s id {:done? false}))))))
 
+(def tombstone
+  "Remove marks the entry deleted, :abstract hides it, and toggle checks only
+   that the key is present: toggling a REMOVED id revives it, done. Correct on
+   every id that was never added, so only history exposes it."
+  {:init     (fn [] {})
+   :commands {:add    (fn [s id] (if (and (contains? s id) (not (get-in s [id :deleted?])))
+                                   (refuse :add id)
+                                   (assoc s id {:done? false})))
+              :remove (fn [s id] (if (and (contains? s id) (not (get-in s [id :deleted?])))
+                                   (assoc-in s [id :deleted?] true)
+                                   (refuse :remove id)))
+              :toggle (fn [s id] (if (contains? s id)
+                                   (-> s (update-in [id :done?] not) (update id dissoc :deleted?))
+                                   (refuse :toggle id)))}
+   :abstract (fn [s] (abstract (into {} (remove (comp :deleted? val)) s)))})
+
 ;; ── the gate ───────────────────────────────────────────────────────────────
 
 (deftest a-phantom-entry-fails-naming-command-state-and-field
@@ -63,6 +79,31 @@
                               {} (:path f)))
         "the path reaches the model state")
     (is (nil? (r/tested-evidence res)))))
+
+(deftest toggling-a-removed-id-fails-naming-command-state-and-field
+  (testing "the gate: a store that toggles a REMOVED id, reached only by add then remove"
+    (let [res (r/check tombstone store-model)
+          f   (:failure res)]
+      (is (= :failed (:status res)) (r/report-str res))
+      (is (= :state-changed (:reason f)))
+      (is (= :toggle (:command f)))
+      (is (= :a (:input f)))
+      (is (= {} (:model f)) "the model state: the id is gone")
+      (is (= [[:add :a] [:remove :a]] (:path f)) "the history that removed it")
+      (is (= {:a [nil :done]} (:changes f)) "the changed field, old to new")
+      (is (nil? (r/tested-evidence res)))))
+  (testing "under :must-refuse too"
+    (is (= :state-changed (:reason (:failure (r/check tombstone store-model {:must-refuse true}))))))
+  (testing "the correct store passes the same run"
+    (is (= :tested (:status (r/check correct store-model {:must-refuse true})))))
+  (testing "a tombstoning store that refuses a deleted id passes: history alone is no failure"
+    (let [live?  (fn [s id] (and (contains? s id) (not (get-in s [id :deleted?]))))
+          kept   (assoc-in tombstone [:commands :toggle]
+                           (fn [s id] (if (live? s id) (update-in s [id :done?] not) (refuse :toggle id))))
+          res    (r/check kept store-model {:must-refuse true})]
+      (is (= :tested (:status res)) (r/report-str res))
+      (is (< 24 (:disabled-commands-tried res))
+          "states its tombstones make distinct are checked as well"))))
 
 (deftest a-store-that-refuses-passes
   (let [res (r/check correct store-model)]
