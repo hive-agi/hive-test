@@ -156,6 +156,23 @@
    Extension point: downstream defines new mutation strategies via defmethod."
   (fn [strategy-type _spec _ctx] strategy-type))
 
+(defn- unknown-strategy!
+  "Throw the loud miss for a strategy multimethod: names the dispatched
+   value and the defmethod that would register it."
+  [multi-name dispatch-val spec]
+  (throw (ex-info (str "Unknown " multi-name " type: " dispatch-val
+                       ". Register via (defmethod " multi-name " " dispatch-val " ...)")
+                  {:multimethod multi-name :type dispatch-val :spec spec})))
+
+(defmethod emit-property :default [property-type spec _ctx]
+  (unknown-strategy! "emit-property" property-type spec))
+
+(defmethod emit-golden :default [source-type spec _ctx]
+  (unknown-strategy! "emit-golden" source-type spec))
+
+(defmethod emit-mutation :default [strategy-type spec _ctx]
+  (unknown-strategy! "emit-mutation" strategy-type spec))
+
 ;; =============================================================================
 ;; Built-in: Golden Sources
 ;; =============================================================================
