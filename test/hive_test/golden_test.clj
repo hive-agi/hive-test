@@ -4,7 +4,14 @@
             [hive-test.golden :as golden])
   (:import [java.io File]))
 
-(def ^:private test-golden-dir "test/golden/test-artifacts")
+;; Scratch directory for the tests below that create, overwrite and delete
+;; snapshots. It must not be test/golden/test-artifacts: that directory holds
+;; the committed golden of `simple-golden-macro`, and cleanup-golden-dir! would
+;; delete it, leaving the checkout dirty after every run.
+(def ^:private test-golden-dir
+  (str (java.nio.file.Files/createTempDirectory
+        "hive-test-golden-scratch"
+        (make-array java.nio.file.attribute.FileAttribute 0))))
 
 (defn- cleanup-golden-dir! []
   (let [dir (File. test-golden-dir)]
@@ -85,3 +92,20 @@
 (golden/deftest-golden simple-golden-macro
   "test/golden/test-artifacts/macro-test.edn"
   (sorted-map :a 1 :b 2 :c 3))
+
+;; --- hygiene: the scratch tests never touch a committed golden ---
+
+(deftest scratch-tests-leave-committed-golden-alone-test
+  (testing "running the snapshot-writing tests keeps the committed macro golden"
+    (let [committed (File. (golden/anchor 'hive-test.golden-test
+                                          "test/golden/test-artifacts/macro-test.edn"))
+          before    (slurp committed)]
+      ;; Run the scratch tests with their reports swallowed: only their side
+      ;; effects on the checkout matter here.
+      (binding [clojure.test/report (constantly nil)]
+        (clojure.test/test-vars [#'assert-golden-creates-file-test
+                                 #'assert-golden-matches-existing-test
+                                 #'assert-golden-detects-mismatch-test
+                                 #'update-golden-overwrites-test]))
+      (is (.exists committed) "committed golden still on disk")
+      (is (= before (slurp committed)) "committed golden unchanged"))))

@@ -1,0 +1,189 @@
+{:absent-route
+ {:validate {:valid? true, :problems []},
+  :report
+  {:pass? false,
+   :service :inventory,
+   :counts {:covered 1, :missing-ui 2, :unresolved-call 1},
+   :blocking
+   [{:verdict :missing-ui,
+     :id inventory.flowers.handlers/record-purchase-handler,
+     :severity :error,
+     :routes [{:method :post, :path "/api/flowers/purchases"}]}
+    {:verdict :missing-ui,
+     :id inventory.flowers.handlers/update-flower-item-handler,
+     :severity :error,
+     :routes [{:method :put, :path "/api/flowers/items/:id"}]}],
+   :verdicts
+   [{:verdict :missing-ui,
+     :id inventory.flowers.handlers/record-purchase-handler,
+     :severity :error,
+     :routes [{:method :post, :path "/api/flowers/purchases"}]}
+    {:verdict :missing-ui,
+     :id inventory.flowers.handlers/update-flower-item-handler,
+     :severity :error,
+     :routes [{:method :put, :path "/api/flowers/items/:id"}]}
+    {:verdict :unresolved-call,
+     :id {:event :flowers/save-item, :path "/api/flowers/archive"},
+     :severity :warning,
+     :reason :method,
+     :src {:file "src/inventory/flowers/events.cljs", :line 103},
+     :known :path,
+     :candidates []}
+    {:verdict :covered,
+     :id inventory.flowers.handlers/list-flower-items-handler,
+     :severity :info,
+     :routes [{:method :get, :path "/api/flowers/items"}],
+     :via [:flowers/fetch-all]}],
+   :waived [],
+   :baseline-diff
+   {:new
+    [{:verdict :missing-ui,
+      :id inventory.flowers.handlers/record-purchase-handler}
+     {:verdict :missing-ui,
+      :id inventory.flowers.handlers/update-flower-item-handler}
+     {:verdict :unresolved-call,
+      :id {:event :flowers/save-item, :path "/api/flowers/archive"}}],
+    :fixed [],
+    :unchanged [],
+    :baseline []}}},
+ :known-method
+ {:validate {:valid? true, :problems []},
+  :report
+  {:pass? false,
+   :service :inventory,
+   :counts {:covered 2, :missing-ui 1},
+   :blocking
+   [{:verdict :missing-ui,
+     :id inventory.flowers.handlers/record-purchase-handler,
+     :severity :error,
+     :routes [{:method :post, :path "/api/flowers/purchases"}]}],
+   :verdicts
+   [{:verdict :missing-ui,
+     :id inventory.flowers.handlers/record-purchase-handler,
+     :severity :error,
+     :routes [{:method :post, :path "/api/flowers/purchases"}]}
+    {:verdict :covered,
+     :id inventory.flowers.handlers/list-flower-items-handler,
+     :severity :info,
+     :routes [{:method :get, :path "/api/flowers/items"}],
+     :via [:flowers/fetch-all]}
+    {:verdict :covered,
+     :id inventory.flowers.handlers/update-flower-item-handler,
+     :severity :info,
+     :routes [{:method :put, :path "/api/flowers/items/:id"}],
+     :via [:flowers/save-item]}],
+   :waived [],
+   :baseline-diff
+   {:new
+    [{:verdict :missing-ui,
+      :id inventory.flowers.handlers/record-purchase-handler}],
+    :fixed [],
+    :unchanged [],
+    :baseline []}}},
+ :missing-control
+ {:validate {:valid? true, :problems []},
+  :report
+  {:pass? false,
+   :service :inventory,
+   :counts {:missing-ui 2, :orphan-event 1},
+   :blocking
+   [{:verdict :missing-ui,
+     :id inventory.flowers.handlers/record-purchase-handler,
+     :severity :error,
+     :routes [{:method :post, :path "/api/flowers/purchases"}]}
+    {:verdict :missing-ui,
+     :id inventory.flowers.handlers/update-flower-item-handler,
+     :severity :error,
+     :routes [{:method :put, :path "/api/flowers/items/:id"}]}],
+   :verdicts
+   [{:verdict :missing-ui,
+     :id inventory.flowers.handlers/record-purchase-handler,
+     :severity :error,
+     :routes [{:method :post, :path "/api/flowers/purchases"}]}
+    {:verdict :missing-ui,
+     :id inventory.flowers.handlers/update-flower-item-handler,
+     :severity :error,
+     :routes [{:method :put, :path "/api/flowers/items/:id"}]}
+    {:verdict :orphan-event,
+     :id :flowers/fetch-all,
+     :severity :warning,
+     :http [{:method :get, :path "/api/flowers/items"}],
+     :handlers
+     [inventory.flowers.handlers/list-flower-items-handler]}],
+   :waived [],
+   :baseline-diff
+   {:new
+    [{:verdict :missing-ui,
+      :id inventory.flowers.handlers/record-purchase-handler}
+     {:verdict :missing-ui,
+      :id inventory.flowers.handlers/update-flower-item-handler}
+     {:verdict :orphan-event, :id :flowers/fetch-all}],
+    :fixed [],
+    :unchanged [],
+    :baseline []}}},
+ :unknown-method
+ {:validate {:valid? true, :problems []},
+  :report
+  {:pass? false,
+   :service :inventory,
+   :counts
+   {:covered 1,
+    :missing-ui 1,
+    :unresolved-call 1,
+    :unresolved-transport 1},
+   :blocking
+   [{:verdict :missing-ui,
+     :id inventory.flowers.handlers/record-purchase-handler,
+     :severity :error,
+     :routes [{:method :post, :path "/api/flowers/purchases"}]}
+    {:verdict :unresolved-transport,
+     :id inventory.flowers.handlers/update-flower-item-handler,
+     :severity :error,
+     :routes [{:method :put, :path "/api/flowers/items/:id"}],
+     :calls
+     [{:event :flowers/save-item,
+       :path ["/api/flowers/items/" id],
+       :reason :method,
+       :src {:file "src/inventory/flowers/events.cljs", :line 103},
+       :known :path}]}],
+   :verdicts
+   [{:verdict :missing-ui,
+     :id inventory.flowers.handlers/record-purchase-handler,
+     :severity :error,
+     :routes [{:method :post, :path "/api/flowers/purchases"}]}
+    {:verdict :unresolved-transport,
+     :id inventory.flowers.handlers/update-flower-item-handler,
+     :severity :error,
+     :routes [{:method :put, :path "/api/flowers/items/:id"}],
+     :calls
+     [{:event :flowers/save-item,
+       :path ["/api/flowers/items/" id],
+       :reason :method,
+       :src {:file "src/inventory/flowers/events.cljs", :line 103},
+       :known :path}]}
+    {:verdict :unresolved-call,
+     :id {:event :flowers/save-item, :path ["/api/flowers/items/" id]},
+     :severity :warning,
+     :reason :method,
+     :src {:file "src/inventory/flowers/events.cljs", :line 103},
+     :known :path,
+     :candidates
+     [inventory.flowers.handlers/update-flower-item-handler]}
+    {:verdict :covered,
+     :id inventory.flowers.handlers/list-flower-items-handler,
+     :severity :info,
+     :routes [{:method :get, :path "/api/flowers/items"}],
+     :via [:flowers/fetch-all]}],
+   :waived [],
+   :baseline-diff
+   {:new
+    [{:verdict :missing-ui,
+      :id inventory.flowers.handlers/record-purchase-handler}
+     {:verdict :unresolved-transport,
+      :id inventory.flowers.handlers/update-flower-item-handler}
+     {:verdict :unresolved-call,
+      :id
+      {:event :flowers/save-item, :path ["/api/flowers/items/" id]}}],
+    :fixed [],
+    :unchanged [],
+    :baseline []}}}}
