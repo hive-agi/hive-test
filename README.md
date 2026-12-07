@@ -344,6 +344,130 @@ properties.
 (props/defprop-idempotent normalize-idempotent normalize gen-input)
 ```
 
+## Trace conformance
+
+`hive-test.conformance` replays model traces on an implementation and checks,
+after every step, that the implementation's state, mapped through an
+abstraction function, equals the model's state. Use it for hand-written code
+(effects, adapters) that a proof of the model does not cover.
+
+A trace is `{:init s :seed n :steps [{:command id :input x :state-after s} ...]}`.
+`:init` is required (a parsed TLC trace's first state); `:seed` names the walk
+that produced it. The model is a `hive-test.stateful` Machine and it is
+mandatory: every trace is checked against it before it is replayed. Its
+`:init` must be the machine's initial state, each command must exist, its
+`:pre` must hold in the model state reached so far, and its `:state-after`
+must be the model's `:next`. A trace that fails this is the trace's fault:
+`:reason :bad-trace` with `:rule` one of `:wrong-init`, `:unknown-command`,
+`:not-enabled`, `:wrong-successor`. Only a model-valid trace is replayed, so
+`:mismatch` and `:error` are the implementation's fault.
+
+What `:tested` means: no mismatch on these traces, within these bounds. It is
+never more than that:
+
+- The `:abstract` function decides what can be seen. With
+  `{:balance (quot cents 100)}`, a refund of 99 cents instead of 100 is
+  invisible: it passes every seed and the whole exploration.
+- States are compared with `=`. `1`, `1N` and `(int 1)` are equal; `1.0` and
+  `1M` are not; a sorted set equals a hash set; a vector never equals a set.
+  Normalise numbers and collections in `:abstract`.
+- A defect that needs more commands than `:walk-length` (32) or the
+  exploration depth (20), or more traces and steps than the caps allow, is
+  not reached. The result reports these limits under `:bounds`, and the
+  commands that no replayed step exercised under `:uncovered`. Neither one
+  fails the run; both are shown in `report-str` and in `tested-evidence`.
+- Nothing replayed is not tested: zero traces is `:no-traces`, and traces
+  with zero commands in total is `:no-steps`.
+- A seed reproduces a walk only when the model's `:args`, `:pre` and `:next`
+  are pure. `check` generates every walk twice. If the two walks differ, the
+  run fails with `:nondeterministic-trace` and names the seed.
+
+The failure `:reason` is always one of `conf/reasons`: `:mismatch :error
+:bad-trace :no-traces :no-steps :nondeterministic-trace`. A `:bad-trace`
+also carries a `:rule`, one of `conf/rules`. Both are closed sets, and
+neither holds a run id, a time or a random value, so a finding can be
+deduplicated on (subject, reason). Thrown errors keep the class name, the
+message, the ex-data and the cause chain.
+
+```clojure
+(require '[hive-test.conformance :as conf])
+
+(def impl
+  {:init     (fn [] {:cents 0 :log []})
+   :commands {:pay    (fn [s input] ...)    ; impl-state, input -> impl-state'
+              :refund (fn [s input] ...)}
+   :abstract (fn [s] {:balance (quot (:cents s) 100) :seen (set (:log s))})})
+
+;; every transition found by stateful exploration, plus one walk per seed
+(conf/check impl machine {:seeds [0 1 2] :walk-length 32})
+;; => {:status :tested :seeds [0 1 2] :traces 48 :steps 228
+;;     :bounds {:walk-length 32 :depth 20 :explored-states 12 :truncated? false
+;;              :dropped-traces 0 :dropped-steps 0}
+;;     :uncovered #{}}
+
+;; caps (defaults in conf/default-opts): what they drop is counted in :bounds
+(conf/check impl machine {:max-traces 100 :max-steps 5000})
+
+;; your own traces (e.g. from TLC), validated against the machine first
+(conf/conform impl machine [{:init s0 :steps tlc-steps}])
+
+;; on failure, :failure holds :reason (and :rule) :step :command :input
+;; :expected :actual and the exact :trace (and :seed); replaying it alone
+;; fails again
+(conf/replay impl machine (:trace (:failure result)))
+
+;; {:seeds :trials :steps :bounds :uncovered} for an evidence bundle; nil
+;; unless :tested with at least one trace and one step
+(conf/tested-evidence result)
+```
+
+Tests: `(conf/defconformance name impl machine opts)` emits one deftest per
+machine; `(conf/deftraces name impl machine traces)` defines one test per
+trace, `name-trace-0`, `name-trace-1`, ... (JVM only).
+
+### Refusal conformance
+
+Trace conformance only replays commands that the model enables.
+`hive-test.conformance.refusal` checks the other half. It visits every model
+state that exploration reaches, under the same bounds. In each state it
+tries every command whose `:pre` is false there, with the inputs the model's
+`:args` give for that state. The implementation's abstracted state must be
+unchanged afterwards. The implementation is driven to each state once, along
+the shortest model path, in a single breadth-first pass over the
+exploration's parent tree, and is checked against the model on the way.
+
+```clojure
+(require '[hive-test.conformance.refusal :as refusal])
+
+(refusal/check impl machine)
+;; => {:status :tested :states 9 :disabled-commands-tried 24
+;;     :bounds {:depth 20 :explored-states 9 :truncated? false :dropped-checks 0}
+;;     :uncovered #{}}
+
+;; a toggle on a removed id that creates a phantom entry:
+;; {:status :failed ... :failure {:reason :state-changed :command :toggle :input :a
+;;   :model {} :path [] :expected {} :actual {:a :done} :changes {:a [nil :done]}}}
+
+;; also require an explicit refusal (default: the command threw)
+(refusal/check impl machine {:must-refuse true
+                             :refused? (fn [{:keys [value error]}] (some? error))})
+```
+
+Reasons, a closed set (`refusal/reasons`):
+
+- `:state-changed`: a disabled command changed the state. The failure names
+  the command, its input, the model state, a shortest `:path` to that state,
+  and `:changes`, a map from each changed field to `[old new]`.
+- `:accepted-disabled`: under `:must-refuse`, a disabled command was
+  accepted without an explicit refusal.
+- `:mismatch` and `:error`: driving the implementation to the state
+  diverged or threw.
+- `:no-checks`: no disabled command was tried. Zero checks is never `:tested`.
+
+`:max-checks` caps the commands tried. The dropped checks are counted in
+`:bounds`. A store that silently ignores a disabled command passes by
+default and fails under `:must-refuse`.
+
 ## Kaocha MCP adapter
 
 A stdio JSON-RPC server exposing Kaocha test execution as MCP tools:

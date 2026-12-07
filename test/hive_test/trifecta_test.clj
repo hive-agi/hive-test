@@ -105,3 +105,14 @@
           leaves (set (flatten form))]
       (is (contains? leaves `reverse-input))
       (is (contains? leaves `set/subset?)))))
+
+(deftest strategy-multimethods-fail-loudly-on-an-unknown-type
+  (doseq [[f multi-name] [[hive-test.trifecta/emit-property "emit-property"]
+                          [hive-test.trifecta/emit-golden "emit-golden"]
+                          [hive-test.trifecta/emit-mutation "emit-mutation"]]]
+    (testing multi-name
+      (let [e (try (f :no-such-type {:k 1} {:name 'x}) nil
+                   (catch clojure.lang.ExceptionInfo e e))]
+        (is (some? e))
+        (is (= {:multimethod multi-name :type :no-such-type :spec {:k 1}} (ex-data e)))
+        (is (.contains ^String (ex-message e) (str "(defmethod " multi-name " :no-such-type")))))))
