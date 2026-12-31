@@ -1,6 +1,6 @@
 {:paths ["src"]
- :deps {org.babashka/cli {:mvn/version "0.12.91"}
-        cheshire/cheshire {:mvn/version "6.2.0"}
+ :deps {org.babashka/cli {:mvn/version "0.12.92"}
+        cheshire/cheshire {:mvn/version "6.2.1"}
         nrepl/bencode {:mvn/version "1.2.0"}}
  :tasks
  {server {:doc "Start the Kaocha MCP server"
